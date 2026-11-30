@@ -1,0 +1,27 @@
+# Unique project, image and container names so nothing else on this Docker host is touched.
+name: household-records
+
+services:
+  home-records:
+    build: .
+    image: household-records:latest
+    container_name: household-records
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8510}:8501"
+    # Run as your own user so files in ./data belong to you (find yours with `id -u` / `id -g`).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      AUTH_DISABLED: ${AUTH_DISABLED:-0}
+      SESSION_MINUTES: ${SESSION_MINUTES:-30}
+      APP_TITLE: ${APP_TITLE:-Home Records}
+      NAS_ROOT: /nas
+      NAS_SHARE_BASE: ${NAS_SHARE_BASE:-}
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      # Database and automatic backups (keep this folder safe).
+      - ./data:/app/data
+      # Edit forms without rebuilding the image (restart the container after changes).
+      - ./schema.yaml:/app/schema.yaml:ro
+      # Your NAS documents folder, read-only. Set NAS_PATH in .env; the sample folder is used until you do.
+      - ${NAS_PATH:-./nas-sample}:/nas:ro

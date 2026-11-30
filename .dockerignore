@@ -1,0 +1,9 @@
+data/
+nas-sample/
+tests/
+.env
+.git
+__pycache__/
+*.pyc
+*.xlsx
+README.md

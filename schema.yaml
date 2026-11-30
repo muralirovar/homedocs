@@ -1,0 +1,536 @@
+# ---------------------------------------------------------------------------
+# Home Records - form definitions
+#
+# Edit this file to add, remove or rename forms and fields, then restart the
+# container (docker compose restart). New fields are added to the database
+# automatically. Removing a field hides it but never deletes saved data.
+#
+# Field format (one per line):
+#   [key, "Label", type]
+#   [key, "Label", type, [option, option, ...]]            (type select)
+#   [key, "Label", type, {required: true, renewal: true, default: x, help: "..."}]
+#
+# Types:  text  longtext  date  number  select  path  url  phone  last4
+#   last4  = last 4 characters only (account / policy / card numbers)
+#   path   = NAS path or share link (the app checks the file exists if the NAS is mounted)
+#   renewal: true on a date field puts it on the Dashboard reminders
+#
+# The first field of every form is its title. Every form also automatically gets:
+# Status, Owner, Remind me (days), Document link, Last reviewed, Notes.
+#
+# Keys: lowercase letters, digits and underscores. Quote "Yes"/"No" in YAML.
+# Option text must not contain commas.
+# ---------------------------------------------------------------------------
+title: Home Records
+
+yes_no: &yn ["Yes", "No"]
+frequency: &freq [Weekly, Monthly, Quarterly, Semi-annual, Annual, One-time]
+
+groups:
+  # -------------------------------------------------------------------------
+  - name: People & Emergency
+    modules:
+      - key: family_members
+        label: Family members
+        fields:
+          - [name, Name, text, {required: true}]
+          - [relationship, Relationship, select, [Self, Spouse, Child, Parent, Sibling, Other]]
+          - [dob, Date of birth, date]
+          - [phone, Phone, phone]
+          - [email, Email, text]
+          - [employer_school, Employer or school, text]
+          - [blood_type, Blood type, select, [A+, A-, B+, B-, AB+, AB-, O+, O-]]
+          - [id_docs_location, Where ID documents are kept, text]
+          - [passport_expiry, Passport expiry, date, {renewal: true}]
+      - key: emergency_contacts
+        label: Emergency contacts
+        fields:
+          - [name, Name, text, {required: true}]
+          - [relationship, Relationship, text]
+          - [phone, Phone, phone]
+          - [email, Email, text]
+          - [address, Address, text]
+          - [priority, Call order, number]
+          - [call_for, What to call them for, text]
+      - key: pets
+        label: Pets
+        fields:
+          - [name, Name, text, {required: true}]
+          - [breed, Species or breed, text]
+          - [vet, Vet, text]
+          - [vet_phone, Vet phone, phone]
+          - [microchip, Microchip ID, text]
+          - [vaccination_due, Vaccination due, date, {renewal: true}]
+          - [pet_insurance, Pet insurance, text]
+
+  # -------------------------------------------------------------------------
+  - name: Property
+    modules:
+      - key: properties
+        label: Property details
+        fields:
+          - [nickname, Property name, text, {required: true}]
+          - [address, Address, text]
+          - [purchase_date, Purchase date, date]
+          - [purchase_price, Purchase price, number]
+          - [parcel_id, Parcel or tax ID, text]
+          - [year_built, Year built, number]
+          - [lot_size, Lot size, text]
+      - key: property_documents
+        label: Property documents
+        fields:
+          - [title, Document, text, {required: true}]
+          - [doc_type, Type, select, [Deed, Title policy, Survey, Closing disclosure, Inspection report, Permit, Appraisal, Other]]
+          - [property, Property, text]
+          - [date_signed, Date, date]
+          - [original_location, Where the original is kept, text]
+      - key: property_tax_hoa
+        label: Property tax and HOA
+        fields:
+          - [item, Item, text, {required: true}]
+          - [authority, Authority or HOA, text]
+          - [amount, Amount, number]
+          - [frequency, Frequency, select, *freq]
+          - [due_date, Next due date, date, {renewal: true}]
+          - [contact, Contact, text]
+      - key: home_access
+        label: Shutoffs and access
+        fields:
+          - [item, Item, text, {required: true, help: "e.g. Main water shutoff, gas shutoff, electrical panel, spare key"}]
+          - [location, Location, text]
+          - [details, Details, longtext]
+
+  # -------------------------------------------------------------------------
+  - name: Mortgage & Loans
+    modules:
+      - key: mortgages
+        label: Mortgages
+        fields:
+          - [loan_name, Loan name, text, {required: true}]
+          - [lender, Lender, text]
+          - [servicer, Servicer, text]
+          - [servicer_phone, Servicer phone, phone]
+          - [loan_type, Loan type, select, [Fixed, ARM, FHA, VA, HELOC, Other]]
+          - [loan_no, Loan number (last 4), last4]
+          - [original_amount, Original amount, number]
+          - [interest_rate, Interest rate (%), number]
+          - [term_years, Term (years), number]
+          - [start_date, Start date, date]
+          - [payment_amount, Monthly payment, number]
+          - [due_day, Payment due day of month, number]
+          - [escrow, Escrow for tax and insurance, select, *yn]
+          - [autopay, Autopay, select, *yn]
+          - [autopay_account, Autopay account (last 4), last4]
+          - [rate_reset_date, Rate reset or maturity date, date, {renewal: true}]
+      - key: other_debts
+        label: Other debts
+        fields:
+          - [name, Debt, text, {required: true}]
+          - [kind, Kind, select, [Auto, Student, Personal, Credit card, Other]]
+          - [lender, Lender, text]
+          - [interest_rate, Interest rate (%), number]
+          - [balance_approx, Approximate balance, number]
+          - [payment_amount, Payment, number]
+          - [due_day, Due day of month, number]
+          - [pay_from_account, Paid from account (last 4), last4]
+          - [payoff_date, Expected payoff date, date, {renewal: true}]
+
+  # -------------------------------------------------------------------------
+  - name: Insurance
+    modules:
+      - key: insurance_policies
+        label: Insurance policies
+        fields:
+          - [policy_name, Policy, text, {required: true}]
+          - [type, Type, select, [Home, Auto, Umbrella, Life, Health, Dental, Vision, Disability, Flood, Pet, Other]]
+          - [carrier, Carrier, text]
+          - [policy_no, Policy number (last 4), last4]
+          - [coverage_amount, Coverage amount, number]
+          - [deductible, Deductible, number]
+          - [premium, Premium, number]
+          - [premium_frequency, Premium frequency, select, *freq]
+          - [renewal_date, Renewal date, date, {renewal: true}]
+          - [agent, Agent, text]
+          - [agent_phone, Agent phone, phone]
+          - [claims_phone, Claims phone, phone]
+      - key: beneficiaries
+        label: Beneficiaries
+        fields:
+          - [policy_or_account, Policy or account, text, {required: true}]
+          - [beneficiary, Beneficiary, text]
+          - [contingent, Contingent beneficiary, text]
+          - [percentage, Percentage, number]
+          - [last_verified, Last verified, date, {renewal: true, help: "Set a yearly date to re-check beneficiaries"}]
+      - key: insurance_claims
+        label: Claims log
+        fields:
+          - [claim, Claim, text, {required: true}]
+          - [policy, Policy, text]
+          - [date_filed, Date filed, date]
+          - [claim_no, Claim number (last 4), last4]
+          - [amount_claimed, Amount claimed, number]
+          - [amount_paid, Amount paid, number]
+          - [outcome, Outcome, longtext]
+
+  # -------------------------------------------------------------------------
+  - name: Contracts & Services
+    modules:
+      - key: utilities
+        label: Utilities
+        fields:
+          - [provider, Provider, text, {required: true}]
+          - [service, Service, select, [Electric, Gas, Water, Sewer, Trash, Other]]
+          - [account_no, Account number (last 4), last4]
+          - [monthly_cost, Typical monthly cost, number]
+          - [due_day, Due day of month, number]
+          - [autopay_account, Autopay account (last 4), last4]
+          - [support_phone, Support phone, phone]
+      - key: telecom_security
+        label: Internet phone and security
+        fields:
+          - [provider, Provider, text, {required: true}]
+          - [service, Service, select, [Internet, Mobile, TV, Home security, Landline, Other]]
+          - [plan, Plan, text]
+          - [monthly_cost, Monthly cost, number]
+          - [contract_end, Contract end date, date, {renewal: true}]
+          - [equipment_serial, Equipment serial numbers, text]
+          - [support_phone, Support phone, phone]
+      - key: subscriptions
+        label: Subscriptions
+        fields:
+          - [service, Service, text, {required: true}]
+          - [cost, Cost, number]
+          - [billing_cycle, Billing cycle, select, [Monthly, Quarterly, Annual]]
+          - [payment_method, Payment method (card last 4), text]
+          - [renewal_date, Next renewal, date, {renewal: true}]
+          - [cancel_link, Cancel link, url]
+      - key: service_providers
+        label: Service providers
+        fields:
+          - [name, Name, text, {required: true}]
+          - [trade, Trade, select, [Plumber, Electrician, HVAC, Lawn, Pest, Cleaner, Roofer, Handyman, Other]]
+          - [phone, Phone, phone]
+          - [email, Email, text]
+          - [rate, Rate, text]
+          - [last_visit, Last visit, date]
+          - [next_visit, Next visit, date, {renewal: true}]
+      - key: contracts
+        label: Contracts
+        fields:
+          - [contract, Contract, text, {required: true}]
+          - [counterparty, Other party, text]
+          - [start_date, Start date, date]
+          - [end_date, End date, date, {renewal: true}]
+          - [auto_renew, Auto-renews, select, *yn]
+          - [notice_days, Cancellation notice (days), number]
+          - [penalty, Early-exit penalty, text]
+
+  # -------------------------------------------------------------------------
+  - name: Home Systems
+    modules:
+      - key: appliances
+        label: Appliances and systems
+        fields:
+          - [item, Item, text, {required: true}]
+          - [location, Location in home, text]
+          - [brand, Brand, text]
+          - [model, Model, text]
+          - [serial, Serial number, text]
+          - [purchase_date, Purchase date, date]
+          - [retailer, Retailer, text]
+          - [price, Price, number]
+          - [warranty_end, Warranty end date, date, {renewal: true}]
+          - [manual_link, Manual link, url]
+      - key: maintenance_schedule
+        label: Maintenance schedule
+        fields:
+          - [task, Task, text, {required: true, help: "e.g. Change HVAC filter, clean gutters, test smoke detectors"}]
+          - [frequency, Frequency, select, *freq]
+          - [last_done, Last done, date]
+          - [next_due, Next due, date, {renewal: true}]
+          - [vendor, Vendor, text]
+          - [est_cost, Estimated cost, number]
+      - key: repair_log
+        label: Repair log
+        fields:
+          - [work_done, Work done, text, {required: true}]
+          - [work_date, Date, date]
+          - [vendor, Vendor, text]
+          - [cost, Cost, number]
+          - [work_warranty, Warranty on the work, text]
+      - key: home_improvements
+        label: Home improvements
+        fields:
+          - [project, Project, text, {required: true}]
+          - [project_date, Completed on, date]
+          - [contractor, Contractor, text]
+          - [cost, Cost, number]
+          - [permits, Permits, text]
+
+  # -------------------------------------------------------------------------
+  - name: Accounts (reference only)
+    modules:
+      - key: bank_accounts
+        label: Bank accounts
+        fields:
+          - [nickname, Nickname, text, {required: true}]
+          - [institution, Institution, text]
+          - [account_type, Type, select, [Checking, Savings, Money market, CD, Other]]
+          - [last4, Account number (last 4), last4]
+          - [ownership, Ownership, select, [Individual, Joint, Trust]]
+          - [purpose, Purpose, text]
+          - [support_phone, Support phone, phone]
+          - [statements_location, Where statements are kept, text]
+      - key: investment_accounts
+        label: Investment and retirement
+        fields:
+          - [nickname, Nickname, text, {required: true}]
+          - [institution, Institution, text]
+          - [account_type, Type, select, [Brokerage, 401k, IRA, Roth IRA, 529, HSA, Pension, Other]]
+          - [last4, Account number (last 4), last4]
+          - [beneficiary_on_file, Beneficiary on file, select, *yn]
+          - [advisor, Advisor, text]
+          - [advisor_phone, Advisor phone, phone]
+      - key: credit_cards
+        label: Credit cards
+        fields:
+          - [nickname, Card nickname, text, {required: true}]
+          - [issuer, Issuer, text]
+          - [last4, Card number (last 4), last4]
+          - [annual_fee_date, Annual fee date, date, {renewal: true}]
+          - [autopay_account, Autopay account (last 4), last4]
+          - [lost_card_phone, Lost card phone, phone]
+      - key: net_worth
+        label: Net worth snapshot
+        fields:
+          - [item, Asset or liability, text, {required: true}]
+          - [kind, Kind, select, [Asset, Liability]]
+          - [approx_value, Approximate value, number]
+          - [as_of, As of, date]
+
+  # -------------------------------------------------------------------------
+  - name: Taxes
+    modules:
+      - key: tax_years
+        label: Tax years
+        fields:
+          - [tax_year, Tax year, text, {required: true}]
+          - [filing_status, Filing status, select, [Single, Married filing jointly, Married filing separately, Head of household]]
+          - [preparer, Preparer, text]
+          - [filed_date, Filed on, date]
+          - [refund_or_owed, Refund (+) or owed (-), number]
+          - [return_location, Where the return is kept, text]
+      - key: tax_documents
+        label: Tax documents
+        fields:
+          - [title, Document, text, {required: true}]
+          - [tax_year, Tax year, text]
+          - [doc_type, Type, select, [W-2, 1099, Property tax, Charitable, Mortgage interest, Other]]
+          - [source, Source, text]
+      - key: tax_calendar
+        label: Tax calendar
+        fields:
+          - [item, Item, text, {required: true}]
+          - [due_date, Due date, date, {renewal: true}]
+          - [amount, Amount, number]
+
+  # -------------------------------------------------------------------------
+  - name: Legal & Estate
+    modules:
+      - key: legal_documents
+        label: Legal documents
+        fields:
+          - [document, Document, text, {required: true}]
+          - [doc_type, Type, select, [Will, Trust, Power of attorney, Healthcare directive, Living will, Guardianship, Other]]
+          - [date_signed, Date signed, date]
+          - [version, Version, text]
+          - [attorney, Attorney, text]
+          - [original_location, Where the original is kept, text]
+          - [review_date, Next review date, date, {renewal: true}]
+      - key: estate_roles
+        label: Estate roles
+        fields:
+          - [role, Role, select, [Executor, Trustee, Agent under power of attorney, Healthcare proxy, Guardian of children, Other], {required: true}]
+          - [person, Person, text]
+          - [phone, Phone, phone]
+          - [email, Email, text]
+          - [informed, Told about the role, select, *yn]
+      - key: digital_legacy
+        label: Digital legacy
+        fields:
+          - [item, Item, text, {required: true, help: "e.g. Password manager, phone passcode hint location, 2FA recovery codes"}]
+          - [where_stored, Where it is stored, text]
+          - [access_holder, Who can get access, text]
+          - [recovery_method, Recovery method, text]
+
+  # -------------------------------------------------------------------------
+  - name: Medical
+    modules:
+      - key: medical_profiles
+        label: Medical profiles
+        fields:
+          - [person, Person, text, {required: true}]
+          - [primary_doctor, Primary doctor, text]
+          - [doctor_phone, Doctor phone, phone]
+          - [pharmacy, Pharmacy, text]
+          - [insurance_plan, Insurance plan, text]
+          - [member_id, Member ID (last 4), last4]
+          - [preferred_hospital, Preferred hospital, text]
+          - [allergies_conditions, Allergies and conditions (optional), longtext]
+      - key: medications
+        label: Medications
+        fields:
+          - [medication, Medication, text, {required: true}]
+          - [person, Person, text]
+          - [dose, Dose, text]
+          - [schedule, Schedule, text]
+          - [prescriber, Prescriber, text]
+          - [refill_date, Next refill, date, {renewal: true}]
+      - key: medical_appointments
+        label: Appointments and immunizations
+        fields:
+          - [purpose, Purpose, text, {required: true}]
+          - [person, Person, text]
+          - [provider, Provider, text]
+          - [visit_date, Date, date]
+          - [next_due, Next due, date, {renewal: true}]
+
+  # -------------------------------------------------------------------------
+  - name: Children
+    modules:
+      - key: school_care
+        label: School and care
+        fields:
+          - [child, Child, text, {required: true}]
+          - [school, School or daycare, text]
+          - [teacher_grade, Teacher or grade, text]
+          - [contact, Contact, text]
+          - [pickup_rules, Pickup rules, longtext]
+          - [calendar_link, School calendar link, url]
+      - key: activities
+        label: Activities
+        fields:
+          - [activity, Activity, text, {required: true}]
+          - [child, Child, text]
+          - [coach, Coach or instructor, text]
+          - [schedule, Schedule, text]
+          - [fees, Fees, number]
+          - [season_end, Season or registration end, date, {renewal: true}]
+      - key: child_documents
+        label: Child documents
+        fields:
+          - [document, Document, text, {required: true, help: "e.g. Birth certificate, passport, immunization record"}]
+          - [child, Child, text]
+          - [location, Where it is kept, text]
+          - [expiry, Expiry date, date, {renewal: true}]
+      - key: education_savings
+        label: Education savings
+        fields:
+          - [account, Account, text, {required: true}]
+          - [child, Child, text]
+          - [account_type, Type, select, [529, Custodial, Savings bond, Other]]
+          - [institution, Institution, text]
+          - [last4, Account number (last 4), last4]
+
+  # -------------------------------------------------------------------------
+  - name: Vehicles
+    modules:
+      - key: vehicles
+        label: Vehicles
+        fields:
+          - [vehicle, Vehicle, text, {required: true}]
+          - [year, Year, number]
+          - [vin, VIN, text]
+          - [plate, Plate, text]
+          - [purchase_or_lease, Purchased or leased, select, [Purchased, Leased, Financed]]
+          - [loan_ref, Loan or lease reference, text]
+          - [insurance_policy, Insurance policy, text]
+          - [registration_due, Registration due, date, {renewal: true}]
+          - [inspection_due, Inspection due, date, {renewal: true}]
+          - [last_service, Last service, date]
+          - [next_service, Next service due, date, {renewal: true}]
+          - [tire_info, Tire info, text]
+
+  # -------------------------------------------------------------------------
+  - name: Valuables
+    modules:
+      - key: inventory
+        label: Home inventory
+        fields:
+          - [item, Item, text, {required: true}]
+          - [room, Room, text]
+          - [purchase_date, Purchase date, date]
+          - [price, Price, number]
+          - [est_value, Estimated value, number]
+          - [serial, Serial number, text]
+      - key: high_value_items
+        label: High-value items
+        fields:
+          - [item, Item, text, {required: true}]
+          - [appraisal_date, Appraisal date, date]
+          - [appraised_value, Appraised value, number]
+          - [insurance_rider, Insurance rider, select, *yn]
+          - [storage_location, Stored at, text]
+          - [next_appraisal, Next appraisal due, date, {renewal: true}]
+      - key: storage_locations
+        label: Safes and storage
+        fields:
+          - [name, Name, text, {required: true, help: "e.g. Home safe, safe-deposit box"}]
+          - [where, Where, text]
+          - [contents, Contents, longtext]
+          - [key_holder, Key or code holder, text]
+          - [bank_branch, Bank and branch, text]
+
+  # -------------------------------------------------------------------------
+  - name: Documents & NAS
+    modules:
+      - key: document_register
+        label: Document register
+        fields:
+          - [title, Title, text, {required: true}]
+          - [doc_type, Type, text]
+          - [related_record, Related record, text]
+          - [doc_date, Date, date]
+          - [version, Version, text]
+          - [access_level, Access level, select, [Private, Spouse, Family, Advisor]]
+          - [share_expiry, Share link expires, date, {renewal: true}]
+      - key: nas_shares
+        label: NAS shares
+        fields:
+          - [folder_path, Folder path, path, {required: true}]
+          - [shared_with, Shared with, text]
+          - [share_link, Share link, url]
+          - [expires, Link expires, date, {renewal: true}]
+
+  # -------------------------------------------------------------------------
+  - name: Emergency Guide
+    modules:
+      - key: emergency_checklist
+        label: First 72 hours checklist
+        fields:
+          - [step, Step, text, {required: true}]
+          - [step_order, Order, number]
+          - [who, Who does it, text]
+          - [details, Details, longtext]
+      - key: where_everything_is
+        label: Where everything is
+        fields:
+          - [item, Item, text, {required: true, help: "e.g. Password manager, NAS, safe, original documents"}]
+          - [location, Location, text]
+          - [access_notes, How to get access, longtext]
+      - key: monthly_bills
+        label: Monthly bills and autopays
+        fields:
+          - [bill, Bill, text, {required: true}]
+          - [amount, Amount, number]
+          - [due_day, Due day of month, number]
+          - [autopay, Autopay, select, *yn]
+          - [account, Paid from account (last 4), last4]
+      - key: key_advisors
+        label: Key advisors
+        fields:
+          - [name, Name, text, {required: true}]
+          - [role, Role, select, [Attorney, CPA, Financial advisor, Insurance agent, Doctor, Other]]
+          - [firm, Firm, text]
+          - [phone, Phone, phone]
+          - [email, Email, text]

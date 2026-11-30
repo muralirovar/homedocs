@@ -1,0 +1,3 @@
+Sample document. Put this path in a record's "Document link" field:
+Home/Insurance/sample-policy.txt
+The app shows "found" when the file exists under the NAS folder.
