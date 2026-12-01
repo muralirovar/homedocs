@@ -445,42 +445,54 @@ def pdf_import_page(schema, store) -> None:
             default = schema["modules"][guess]["label"] if guess else labels[0]
             pick = st.selectbox("Which form is this?", labels, index=labels.index(default), key=f"pdftype_{fid}",
                                 help="Chosen automatically from the words in the PDF. Change it if it is wrong.")
-            if not guess:
-                st.info("I could not tell what kind of document this is; choose the form above.")
             module = schema["modules"][options[pick]]
-            found = suggest(module, text, f.name)
+            prefill = st.checkbox("Pre-fill the fields with what I can find in the PDF", value=True, key=f"pdfpre_{fid}")
+            found = suggest(module, text, f.name) if prefill else {}
             title = found.get(module["title_field"])
-            # an existing record with the same name is updated (blank cells never erase saved data)
             match = next((r for r in store.list(module["key"])
                           if title and str(r.get(module["title_field"]) or "").strip().lower() == title.strip().lower()), None)
-            row = dict(match) if match else {"id": None}
+            rec = dict(match) if match else {}
             for k, v in found.items():
-                if k != "notes" or not row.get("notes"):
-                    row[k] = v if v not in (None, "") else row.get(k)
+                if v not in (None, "") and (k != "notes" or not rec.get("notes")):
+                    rec[k] = v
             if match:
                 st.caption(f"An existing record named “{title}” was found; saving will update it.")
-            st.caption("Edit anything that is wrong, then save. Only the last 4 digits of account numbers are kept.")
-            frame = grid.to_frame(module, [row])
-            edited = st.data_editor(frame, key=f"pdfgrid_{fid}_{module['key']}", hide_index=True, num_rows="fixed",
-                                    column_config=grid_config(module), width="stretch")
-            changes = grid.diff(module, [match] if match else [], edited)
-            for e in changes["errors"]:
-                st.error(e)
-            ready = not changes["errors"] and (changes["adds"] or changes["updates"] or match)
-            attach = st.checkbox("Keep a copy of this PDF with the record", value=True, key=f"pdfkeep_{fid}")
-            if st.button("Save to " + pick, type="primary", key=f"pdfsave_{fid}", disabled=not ready) and ready:
-                if changes["adds"]:
-                    rid = store.save(module["key"], changes["adds"][0])
-                elif changes["updates"]:
-                    rid = changes["updates"][0][0]
-                    store.save(module["key"], changes["updates"][0][1], rid)
-                else:
-                    rid = match["id"]
-                if attach:
-                    store.add_attachment(module["key"], rid, f.name, data, "pdf")
-                st.session_state["pdfv"] = st.session_state.get("pdfv", 0) + 1
-                flash(f"Saved “{title or f.name}” to {pick}.")
-                st.rerun()
+
+            left, right = st.columns(2)
+            with left:
+                section_label("The document")
+                shown = False
+                try:
+                    st.pdf(data, height=720)
+                    shown = True
+                except Exception:
+                    st.info("The built-in PDF viewer is not available here. Use Open PDF, or copy from the text box below.")
+                st.download_button("Open PDF", data, file_name=f.name, mime="application/pdf", key=f"pdfopen_{fid}")
+                st.caption("Select text in the PDF and copy it into the fields on the right. If the PDF will not let you "
+                           "select text, copy from this box instead (it is the text I could read):")
+                st.text_area("Text read from the PDF", value=text, height=240, key=f"pdftext_{fid}",
+                             label_visibility="collapsed")
+            with right:
+                section_label("Details to save")
+                with st.form(f"pdfform_{fid}_{module['key']}"):
+                    values = {}
+                    for fld in module["fields"]:
+                        values[fld["key"]] = render_field(fld, rec.get(fld["key"]) if rec else fld["default"],
+                                                          f"pdf_{fid}_{module['key']}_{fld['key']}")
+                    attach = st.checkbox("Keep a copy of this PDF with the record", value=True, key=f"pdfkeep_{fid}")
+                    go = st.form_submit_button("Save to " + pick, type="primary")
+                if go:
+                    clean, errors = validate_record(module, values, apply_defaults=not match)
+                    if errors:
+                        for e in errors:
+                            st.error(e)
+                    else:
+                        rid = store.save(module["key"], clean, match["id"] if match else None)
+                        if attach:
+                            store.add_attachment(module["key"], rid, f.name, data, "pdf")
+                        st.session_state["pdfv"] = st.session_state.get("pdfv", 0) + 1
+                        flash(f"Saved “{clean[module['title_field']]}” to {pick}.")
+                        st.rerun()
 
 
 def gallery_page(schema, store) -> None:
