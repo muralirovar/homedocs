@@ -30,7 +30,7 @@ def make_store(tmp):
 class SchemaTests(unittest.TestCase):
     def test_loads_and_has_forms(self):
         self.assertGreaterEqual(len(SCHEMA["modules"]), 45)
-        self.assertEqual(len(SCHEMA["groups"]), 15)
+        self.assertEqual(len(SCHEMA["groups"]), 20)
 
     def test_every_form_has_title_common_fields_and_valid_selects(self):
         for key, m in SCHEMA["modules"].items():
@@ -234,6 +234,57 @@ class ExcelTests(unittest.TestCase):
             self.assertEqual(a.get("mortgages", 1)["interest_rate"], 5.5)
             second = [r for r in a.list("mortgages") if r["loan_name"] == "Second home loan"][0]
             self.assertEqual(second["status"], "Active")  # default applied to new rows
+
+    def test_importing_twice_does_not_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = make_store(tmp)
+            wb = load_workbook(BytesIO(build_workbook(a, SCHEMA, template=True)))
+            ws = wb[sheet_names(SCHEMA)["pets"]]
+            headers = [c.value for c in ws[1]]
+            col = {h: i for i, h in enumerate(headers)}
+            for name, breed in (("Rex", "Beagle"), ("Mia", "Siamese"), ("rex ", "Beagle")):  # last: same name in file
+                row = [None] * len(headers)
+                row[col["Name"]], row[col["Species or breed"]] = name, breed
+                ws.append(row)
+            buf = BytesIO()
+            wb.save(buf)
+            data = buf.getvalue()
+
+            dry = import_workbook(a, SCHEMA, data, dry_run=True)
+            self.assertEqual((dry["inserted"], dry["matched"]), (2, 1))   # duplicate name inside the file
+            self.assertEqual(a.count("pets"), 0)
+
+            first = import_workbook(a, SCHEMA, data, dry_run=False)
+            self.assertEqual((first["inserted"], first["matched"]), (2, 1))
+            self.assertEqual(a.count("pets"), 2)
+
+            second = import_workbook(a, SCHEMA, data, dry_run=False)      # same file again
+            self.assertEqual((second["inserted"], second["matched"]), (0, 3))
+            self.assertEqual(a.count("pets"), 2)
+
+            plain = import_workbook(a, SCHEMA, data, dry_run=False, match_by_title=False)
+            self.assertEqual(plain["inserted"], 3)                         # opt-out adds them again
+            self.assertEqual(a.count("pets"), 5)
+
+    def test_name_match_only_changes_filled_cells(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = make_store(tmp)
+            c, _ = validate_record(SCHEMA["modules"]["pets"], {"name": "Rex", "breed": "Beagle", "vet": "Dr. Lee"},
+                                   apply_defaults=True)
+            rid = a.save("pets", c)
+            wb = load_workbook(BytesIO(build_workbook(a, SCHEMA, template=True)))
+            ws = wb[sheet_names(SCHEMA)["pets"]]
+            headers = [c.value for c in ws[1]]
+            row = [None] * len(headers)
+            row[headers.index("Name")], row[headers.index("Vet phone")] = "REX", "410-555-0100"
+            ws.append(row)
+            buf = BytesIO()
+            wb.save(buf)
+            rep = import_workbook(a, SCHEMA, buf.getvalue(), dry_run=False)
+            self.assertEqual((rep["matched"], rep["inserted"]), (1, 0))
+            got = a.get("pets", rid)
+            self.assertEqual((got["vet"], got["breed"], got["vet_phone"]), ("Dr. Lee", "Beagle", "410-555-0100"))
+            self.assertEqual(got["name"], "REX")
 
     def test_import_reports_bad_rows(self):
         with tempfile.TemporaryDirectory() as tmp:

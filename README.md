@@ -2,7 +2,7 @@
 
 A private household records tracker that runs in one Docker container.
 
-- **48 forms in 15 sections**: people and emergency contacts, property, mortgage and loans, insurance, contracts and services, home systems, accounts (reference only), taxes, legal and estate, medical, children, vehicles, valuables, documents and NAS, and an emergency guide for your spouse.
+- **68 forms in 20 sections** (now including business, pending items and loans, HSA/FSA, work benefits, tax preparers and prior-year tax folders, home documents by year, IDs): people and emergency contacts, property, mortgage and loans, insurance, contracts and services, home systems, accounts (reference only), taxes, legal and estate, medical, children, vehicles, valuables, documents and NAS, and an emergency guide for your spouse.
 - **Dashboard**: overdue and upcoming renewals (insurance, warranties, contracts, passports, maintenance ...), and records not reviewed in a year.
 - **Excel in and out**: one workbook with a sheet per form (with dropdowns), edit in Excel and import it back.
 - **NAS links**: every record has a "Document link" field. The app checks that the file exists on your mounted NAS folder and can build a clickable share link.
@@ -70,7 +70,7 @@ Sidebar > **Export / Import**.
 
 - *Download all records*: every form as a sheet, plus a **Renewals** sheet.
 - *Download blank template*: headers and dropdowns only.
-- *Import*: keep the **ID** column. Rows with an ID update that record; rows with a blank ID are added. Leave "Check only" ticked first to see what would change; bad rows are listed and skipped, good rows are not blocked.
+- *Import*: rows with an **ID** update that record. Rows with a blank ID are matched by **name** (the first column) to an existing record in the same form, and only the cells you filled in are changed, so importing the same file twice does not create duplicates. Anything new is added. Untick "Match rows without an ID by name" to always add them. Leave "Check only" ticked first to see what would change; bad rows are listed and skipped, good rows are not blocked.
 - A ready-made `Home_Records_Template.xlsx` is included in this folder.
 
 ## Changing the forms
@@ -107,3 +107,15 @@ Restart (`docker compose up -d --force-recreate`). New fields are added to the d
 ```bash
 python -m unittest discover -s tests -v     # data layer: forms, validation, database, Excel, reminders, NAS links
 ```
+
+## Editing records
+
+Every form opens on an editable grid: click a cell to change it, use the + row at the bottom to add, or select rows and press Delete. Press **Save changes** to apply (invalid rows are listed and block the save; deletes need a confirmation tick). The **Detail form** tab is still there for long notes. Search filters the grid; hidden rows are never deleted.
+
+## Pictures
+
+Open any record, go to the **Detail form** tab and use **Photos** to add pictures (electrical panel, shutoff valves, serial plates, damage). Pictures are shrunk, location data is removed, and they are stored in `data/photos/`. The **Photo gallery** page shows everything, and Backup has a zip download.
+
+## Importing PDFs
+
+Open **Import from PDF**, drop in one or more text-based PDFs (insurance declarations, mortgage, loan, bank and credit-card statements, utility and property-tax bills, tax forms). The app reads them locally, guesses the form and fills what it can find; you correct the values in the grid and press Save. A copy of the PDF is kept with the record (data/photos). Importing the same document again updates the existing record instead of duplicating it. Scanned PDFs have no text and cannot be read.

@@ -6,6 +6,7 @@ eyebrow + title page headers, centered sign-in.
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 from datetime import date
 from html import escape
@@ -15,9 +16,12 @@ import pandas as pd
 import streamlit as st
 
 from core.auth import (auth_disabled, current_user, logout_button, require_login, user_management)
+from core import grid
 from core.db import Store
 from core.export import build_workbook, import_workbook
 from core.links import link_info
+from core.pdfimport import detect_form, extract_text, suggest
+from core.photos import ACCEPTED, process_image
 from core.reminders import renewal_items, review_due
 from core.schema import load_schema
 from core.users import UserStore
@@ -311,21 +315,208 @@ def dashboard(schema, store) -> None:
     } for k, m in schema["modules"].items()]), hide_index=True, width="stretch")
 
 
+def grid_config(module: dict) -> dict:
+    """Map each field type to a st.data_editor column so the grid shows dropdowns, dates and numbers."""
+    cfg = {"ID": st.column_config.NumberColumn("ID", disabled=True, pinned=True, width="small",
+                                                help="Assigned automatically. Leave blank on new rows."),
+           "Link check": st.column_config.TextColumn("Link check", disabled=True)}
+    for f in module["fields"]:
+        label, t, h = f["label"], f["type"], (f["help"] or None)
+        req = f["required"]
+        pin = f["key"] == module["title_field"]
+        if t == "select":
+            cfg[label] = st.column_config.SelectboxColumn(label, options=list(f["options"]), required=False, help=h, pinned=pin)
+        elif t == "date":
+            cfg[label] = st.column_config.DateColumn(label, format="YYYY-MM-DD", min_value=date(1900, 1, 1),
+                                                     max_value=date(2100, 12, 31), help=h)
+        elif t == "number":
+            cfg[label] = st.column_config.NumberColumn(label, help=h)
+        elif t == "last4":
+            cfg[label] = st.column_config.TextColumn(label, max_chars=4, help=h or "Last 4 characters only")
+        elif t == "longtext":
+            cfg[label] = st.column_config.TextColumn(label, width="large", help=h)
+        else:
+            cfg[label] = st.column_config.TextColumn(label, required=False, help=h, pinned=pin)
+    return cfg
+
+
+def grid_tab(module: dict, store) -> None:
+    key = module["key"]
+    version = st.session_state.get(f"ver_{key}", 0)
+    query = st.text_input("Search", key=f"search_{key}", placeholder="Type to filter rows")
+    records = store.list(key, query or None)
+    st.caption("Edit any cell, add rows at the bottom (＋), or select rows and press Delete. "
+               "Nothing is saved until you press Save changes.")
+    frame = grid.to_frame(module, records, extras={"Link check": [link_label(r.get("doc_link")) for r in records]})
+    edited = st.data_editor(frame, key=f"grid_{key}_{version}_{query}", num_rows="dynamic", hide_index=True,
+                            column_config=grid_config(module), width="stretch")
+    changes = grid.diff(module, records, edited.drop(columns=["Link check"], errors="ignore"))
+    adds, ups, dels = len(changes["adds"]), len(changes["updates"]), len(changes["deletes"])
+    pending = adds + ups + dels
+    for e in changes["errors"]:
+        st.error(e)
+    if pending:
+        st.info(f"Pending: {adds} new, {ups} edited, {dels} to delete.")
+    confirmed = True
+    if dels:
+        confirmed = st.checkbox(f"Confirm permanently deleting {dels} row(s)", key=f"confirm_{key}_{version}")
+    can_save = bool(pending) and not changes["errors"] and confirmed
+    if st.button("Save changes", type="primary", key=f"save_{key}", disabled=not can_save) and can_save:
+        result = grid.apply(store, key, changes)
+        st.session_state[f"ver_{key}"] = version + 1
+        flash(f"Saved: {result['added']} added, {result['updated']} updated, {result['deleted']} deleted.")
+        st.rerun()
+
+
+def photos_section(module: dict, store, rid: int, title: str) -> None:
+    """Upload, view, caption and remove pictures for one record (electrical panel, shutoff valve, serial plate...)."""
+    key = module["key"]
+    section_label("Photos")
+    ver = st.session_state.get(f"phv_{key}_{rid}", 0)
+    files = st.file_uploader("Add pictures (camera or gallery)", type=ACCEPTED, accept_multiple_files=True,
+                             key=f"up_{key}_{rid}_{ver}", help="Pictures are shrunk and location data is removed.")
+    caption = st.text_input("Caption for the new pictures", key=f"cap_{key}_{rid}_{ver}",
+                            placeholder="e.g. Main panel with door open, breaker 12 = kitchen")
+    if files and st.button(f"Save {len(files)} picture(s)", type="primary", key=f"phsave_{key}_{rid}"):
+        saved, problems = 0, []
+        for f in files:
+            try:
+                data, ext = process_image(f.getvalue())
+                store.add_attachment(key, rid, f.name, data, ext, caption)
+                saved += 1
+            except ValueError as exc:
+                problems.append(f"{f.name}: {exc}")
+        st.session_state[f"phv_{key}_{rid}"] = ver + 1
+        flash(f"Saved {saved} picture(s)." + (" Skipped: " + "; ".join(problems) if problems else ""))
+        st.rerun()
+    for doc in store.attachments(key, rid, kind="pdf"):
+        blob = store.attachment_bytes(doc)
+        if blob is not None:
+            c1, c2 = st.columns([4, 1])
+            c1.write(f"📄 {doc['filename']}")
+            c2.download_button("Open", blob, file_name=doc["filename"], mime="application/pdf", key=f"pdf_{doc['id']}")
+    atts = store.attachments(key, rid, kind="image")
+    if not atts:
+        st.caption("No pictures yet.")
+        return
+    cols = st.columns(3)
+    for i, att in enumerate(atts):
+        data = store.attachment_bytes(att)
+        with cols[i % 3]:
+            if data is None:
+                st.warning(f"{att['filename']}: file missing")
+            else:
+                st.image(data, caption=att["caption"] or att["filename"], width="stretch")
+            with st.expander("Edit"):
+                new_cap = st.text_input("Caption", value=att["caption"] or "", key=f"ecap_{att['id']}")
+                if new_cap != (att["caption"] or "") and st.button("Save caption", key=f"scap_{att['id']}"):
+                    store.set_caption(att["id"], new_cap)
+                    st.rerun()
+                if data is not None:
+                    st.download_button("Download", data, file_name=att["filename"], key=f"dl_{att['id']}")
+                if st.button("Delete picture", key=f"delph_{att['id']}"):
+                    store.delete_attachment(att["id"])
+                    flash("Picture deleted.")
+                    st.rerun()
+
+
+def pdf_import_page(schema, store) -> None:
+    page_header("Import from PDF", "Drop in statements, policies, bills and tax forms. I read the text on this computer, "
+                "suggest values, and you check and save. Nothing leaves your machine.", "Overview")
+    show_flash()
+    files = st.file_uploader("PDF files (text-based, not scans)", type=["pdf"], accept_multiple_files=True,
+                             key=f"pdfs_{st.session_state.get('pdfv', 0)}")
+    if not files:
+        st.caption("Works best on insurance declarations, mortgage / loan / bank / credit-card statements, utility "
+                   "bills, property tax bills and tax forms. Scanned images have no text to read.")
+        return
+    options = {m["label"]: m["key"] for m in schema["modules"].values()}
+    labels = list(options)
+    for f in files:
+        data = f.getvalue()
+        fid = hashlib.sha1(data).hexdigest()[:12]
+        with st.expander(f"📄 {f.name}", expanded=len(files) == 1):
+            try:
+                text = extract_text(data)
+            except ValueError as exc:
+                st.warning(f"{f.name}: {exc}")
+                continue
+            guess, score = detect_form(text)
+            default = schema["modules"][guess]["label"] if guess else labels[0]
+            pick = st.selectbox("Which form is this?", labels, index=labels.index(default), key=f"pdftype_{fid}",
+                                help="Chosen automatically from the words in the PDF. Change it if it is wrong.")
+            if not guess:
+                st.info("I could not tell what kind of document this is; choose the form above.")
+            module = schema["modules"][options[pick]]
+            found = suggest(module, text, f.name)
+            title = found.get(module["title_field"])
+            # an existing record with the same name is updated (blank cells never erase saved data)
+            match = next((r for r in store.list(module["key"])
+                          if title and str(r.get(module["title_field"]) or "").strip().lower() == title.strip().lower()), None)
+            row = dict(match) if match else {"id": None}
+            for k, v in found.items():
+                if k != "notes" or not row.get("notes"):
+                    row[k] = v if v not in (None, "") else row.get(k)
+            if match:
+                st.caption(f"An existing record named “{title}” was found; saving will update it.")
+            st.caption("Edit anything that is wrong, then save. Only the last 4 digits of account numbers are kept.")
+            frame = grid.to_frame(module, [row])
+            edited = st.data_editor(frame, key=f"pdfgrid_{fid}_{module['key']}", hide_index=True, num_rows="fixed",
+                                    column_config=grid_config(module), width="stretch")
+            changes = grid.diff(module, [match] if match else [], edited)
+            for e in changes["errors"]:
+                st.error(e)
+            ready = not changes["errors"] and (changes["adds"] or changes["updates"] or match)
+            attach = st.checkbox("Keep a copy of this PDF with the record", value=True, key=f"pdfkeep_{fid}")
+            if st.button("Save to " + pick, type="primary", key=f"pdfsave_{fid}", disabled=not ready) and ready:
+                if changes["adds"]:
+                    rid = store.save(module["key"], changes["adds"][0])
+                elif changes["updates"]:
+                    rid = changes["updates"][0][0]
+                    store.save(module["key"], changes["updates"][0][1], rid)
+                else:
+                    rid = match["id"]
+                if attach:
+                    store.add_attachment(module["key"], rid, f.name, data, "pdf")
+                st.session_state["pdfv"] = st.session_state.get("pdfv", 0) + 1
+                flash(f"Saved “{title or f.name}” to {pick}.")
+                st.rerun()
+
+
+def gallery_page(schema, store) -> None:
+    page_header("Photo gallery", "Every picture you have saved, across all forms.", "Overview")
+    show_flash()
+    atts = store.attachments(kind="image")
+    if not atts:
+        st.info("No pictures yet. Open any record, go to the Detail form tab and add pictures under Photos.")
+        return
+    labels = sorted({schema["modules"][a["module"]]["label"] for a in atts if a["module"] in schema["modules"]})
+    pick = st.selectbox("Show", ["All forms"] + labels)
+    n = 0
+    cols = st.columns(4)
+    for att in atts:
+        mod = schema["modules"].get(att["module"])
+        if not mod or (pick != "All forms" and mod["label"] != pick):
+            continue
+        rec = store.get(att["module"], att["record_id"]) or {}
+        data = store.attachment_bytes(att)
+        if data is None:
+            continue
+        with cols[n % 4]:
+            st.image(data, caption=f"{mod['label']} · {record_title(mod, rec)}" + (f" - {att['caption']}" if att["caption"] else ""),
+                     width="stretch")
+        n += 1
+
+
 def module_page(schema, store, module: dict) -> None:
     key = module["key"]
     count = store.count(key)
     page_header(module["label"], f"{count} record(s) in this form", module["group"])
     show_flash()
-    tab_list, tab_edit = st.tabs(["Records", "Add / edit"])
+    tab_list, tab_edit = st.tabs(["Grid (edit inline)", "Detail form"])
 
     with tab_list:
-        query = st.text_input("Search", key=f"search_{key}", placeholder="Type to filter records")
-        records = store.list(key, query or None)
-        st.caption(f"{len(records)} record(s)")
-        if records:
-            st.dataframe(records_frame(module, records), hide_index=True, width="stretch")
-        else:
-            st.info("No records yet. Use the Add / edit tab.")
+        grid_tab(module, store)
 
     with tab_edit:
         records = store.list(key)
@@ -361,6 +552,11 @@ def module_page(schema, store, module: dict) -> None:
                 st.rerun()
 
         if rid:
+            photos_section(module, store, rid, record_title(module, rec))
+        else:
+            st.caption("To add pictures, save the record first, then pick it from the list above.")
+
+        if rid:
             info = link_info(rec.get("doc_link"), NAS_ROOT, NAS_SHARE_BASE)
             if info["url"]:
                 st.link_button("Open document / share link", info["url"])
@@ -387,14 +583,19 @@ def export_import(schema, store) -> None:
                            file_name="home-records-template.xlsx", mime=XLSX_MIME)
 
     section_label("Import")
-    st.caption("Rows with an ID update that record; rows with a blank ID are added. Invalid rows are skipped and listed.")
+    st.caption("Rows with an ID update that record. Rows with a blank ID are matched to an existing record with the same name (only the cells you filled in are changed); anything new is added. Invalid rows are skipped and listed.")
     upload = st.file_uploader("Excel file", type=["xlsx"])
     dry = st.checkbox("Check only (do not save)", value=True)
+    by_name = st.checkbox("Match rows without an ID by name (prevents duplicates when you import again)", value=True)
     if upload is not None and st.button("Run import", type="primary"):
-        report = import_workbook(store, schema, upload.getvalue(), dry_run=dry)
-        verb = "Would add" if dry else "Added"
-        st.success(f"{verb} {report['inserted']}, {'would update' if dry else 'updated'} {report['updated']}, "
-                   f"skipped {report['skipped']}.")
+        report = import_workbook(store, schema, upload.getvalue(), dry_run=dry, match_by_title=by_name)
+        if dry:
+            msg = (f"Check only - would add {report['inserted']}, update {report['updated']}, "
+                   f"match {report['matched']} existing by name, skip {report['skipped']}.")
+        else:
+            msg = (f"Added {report['inserted']}, updated {report['updated']}, "
+                   f"matched {report['matched']} existing by name, skipped {report['skipped']}.")
+        st.success(msg)
         if report["ignored_sheets"]:
             st.info("Ignored sheets: " + ", ".join(report["ignored_sheets"]))
         for line in report["errors"][:100]:
@@ -413,7 +614,11 @@ def backup_page(schema, store) -> None:
     st.download_button("⬇️ Download database backup (.db)", store.backup_bytes(),
                        file_name=f"home_records-{date.today():%Y%m%d}.db", mime="application/octet-stream",
                        type="primary")
-    st.caption(f"Automatic daily backups (last 14) are kept in {DATA_DIR / 'backups'}.")
+    if store.attachments():
+        st.download_button("⬇️ Download all pictures and PDFs (.zip)", store.photos_zip(),
+                           file_name=f"home-records-photos-{date.today():%Y%m%d}.zip", mime="application/zip")
+    st.caption(f"Automatic daily backups (last 14) are kept in {DATA_DIR / 'backups'}. Pictures live in "
+               f"{DATA_DIR / 'photos'} (copy the whole data folder to back up everything).")
     section_label("Paths")
     st.write(f"Database: `{store.path}`")
     nas_ok = Path(NAS_ROOT).is_dir()
@@ -430,7 +635,7 @@ def backup_page(schema, store) -> None:
 # --------------------------------------------------------------------------- navigation
 def build_nav(schema) -> list[tuple[str, list[tuple[str, str]]]]:
     """[(group name, [(page id, label), ...]), ...] in sidebar order."""
-    groups = [("Overview", [("dashboard", "Dashboard"), ("export", "Export & import")])]
+    groups = [("Overview", [("dashboard", "Dashboard"), ("export", "Export & import"), ("pdfimport", "Import from PDF"), ("gallery", "Photo gallery")])]
     for g in schema["groups"]:
         groups.append((g["name"], [(f"form:{m['key']}", m["label"]) for m in g["modules"]]))
     groups.append(("Setup", [("accounts", "Accounts & access"), ("backup", "Backup & settings")]))
@@ -478,6 +683,10 @@ def main() -> None:
         dashboard(schema, store)
     elif page == "export":
         export_import(schema, store)
+    elif page == "pdfimport":
+        pdf_import_page(schema, store)
+    elif page == "gallery":
+        gallery_page(schema, store)
     elif page == "accounts":
         accounts_page(schema, store)
     elif page == "backup":

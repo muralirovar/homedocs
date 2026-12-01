@@ -128,12 +128,23 @@ def _finish_sheet(ws, headers):
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}1"
 
 
-def import_workbook(store, schema: dict, data: bytes, dry_run: bool = True) -> dict:
-    """Read an exported (and edited) workbook. Rows with a known ID update that record;
-    everything else is inserted. Invalid rows are skipped and reported."""
+def _norm(value) -> str:
+    return "" if value is None else str(value).strip().lower()
+
+
+def import_workbook(store, schema: dict, data: bytes, dry_run: bool = True, match_by_title: bool = True) -> dict:
+    """Read an exported (and edited) workbook.
+
+    - A row whose ID exists updates that record (blank cells clear the field, like Excel round-trips).
+    - A row with no ID is matched by its first column (the name/title) to an existing record of the
+      same form; a match updates that record and only fills the cells you provided, so importing the
+      same file twice never creates duplicates. Set match_by_title=False to always add such rows.
+    - Anything else is added. Invalid rows are skipped and reported.
+    """
     wb = load_workbook(BytesIO(data), data_only=True, read_only=True)
     names = sheet_names(schema)
-    report = {"inserted": 0, "updated": 0, "skipped": 0, "errors": [], "sheets": [], "ignored_sheets": []}
+    report = {"inserted": 0, "updated": 0, "matched": 0, "skipped": 0, "errors": [], "sheets": [],
+              "ignored_sheets": []}
     known = {n.lower(): k for k, n in names.items()}
     for sheet in wb.sheetnames:
         if sheet.lower() not in known:
@@ -142,6 +153,7 @@ def import_workbook(store, schema: dict, data: bytes, dry_run: bool = True) -> d
             continue
         key = known[sheet.lower()]
         mod = schema["modules"][key]
+        title_key = mod["title_field"]
         rows = wb[sheet].iter_rows(values_only=True)
         header = next(rows, None)
         if not header or str(header[0]).strip().lower() != "id":
@@ -150,25 +162,46 @@ def import_workbook(store, schema: dict, data: bytes, dry_run: bool = True) -> d
         by_label = {f["label"].lower(): f["key"] for f in mod["fields"]}
         col_to_key = {i: by_label.get(str(h).strip().lower()) for i, h in enumerate(header) if i > 0 and h}
         report["sheets"].append(sheet)
+
+        titles: dict[str, int] = {}  # normalized name -> record id (-1 = added earlier in this dry run)
+        for rec in store.list(key):
+            t = _norm(rec.get(title_key))
+            if t and t not in titles:
+                titles[t] = rec["id"]
+
         for line, row in enumerate(rows, start=2):
             if all(v is None or (isinstance(v, str) and not v.strip()) for v in row):
                 continue
             raw = {k: row[i] for i, k in col_to_key.items() if k and i < len(row)}
             rid = _as_id(row[0])
             existing = store.get(key, rid) if rid else None
-            clean, errors = validate_record(mod, raw, apply_defaults=existing is None)
+            name = _norm(raw.get(title_key))
+            by_name, virtual = False, False
+            if existing is None and match_by_title and name in titles:
+                by_name = True
+                if titles[name] > 0:
+                    existing = store.get(key, titles[name])
+                else:
+                    virtual = True  # same name appeared earlier in this dry run
+                if existing:
+                    # keep what is already stored where the cell is blank
+                    for f in mod["fields"]:
+                        if _norm(raw.get(f["key"])) == "" and existing.get(f["key"]) is not None:
+                            raw[f["key"]] = existing[f["key"]]
+            clean, errors = validate_record(mod, raw, apply_defaults=existing is None and not by_name)
             if errors:
                 report["skipped"] += 1
                 report["errors"].extend(f"{sheet} row {line}: {e}" for e in errors)
                 continue
-            if existing:
-                report["updated"] += 1
-                if not dry_run:
-                    store.save(key, clean, rid)
+            if existing or virtual:
+                report["matched" if by_name else "updated"] += 1
+                if not dry_run and existing:
+                    store.save(key, clean, existing["id"])
             else:
                 report["inserted"] += 1
-                if not dry_run:
-                    store.save(key, clean)
+                new_id = -1 if dry_run else store.save(key, clean)
+                if name and name not in titles:
+                    titles[name] = new_id
     wb.close()
     return report
 

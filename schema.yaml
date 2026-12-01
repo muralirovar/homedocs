@@ -97,8 +97,21 @@ groups:
         label: Shutoffs and access
         fields:
           - [item, Item, text, {required: true, help: "e.g. Main water shutoff, gas shutoff, electrical panel, spare key"}]
+          - [kind, Kind, select, [Water shutoff, Gas shutoff, Electrical panel, Breaker or fuse box, Sump or well, HVAC or furnace, Sprinkler or irrigation, Smoke or CO detector, Key or lock, Other]]
           - [location, Location, text]
-          - [details, Details, longtext]
+          - [how_to, How to operate or turn off, longtext]
+          - [details, Details, longtext, {help: "Add pictures on the Detail form tab: open door, close-up, wide shot"}]
+
+      - key: home_docs_by_year
+        label: Home documents by year
+        fields:
+          - [title, Description, text, {required: true, help: "e.g. 2024 home folder - bills, repairs, tax, insurance"}]
+          - [year, Year, text, {required: true}]
+          - [category, Category, select, [Closing and purchase, Property tax, Insurance, Utilities, Repairs and maintenance, Improvements, HOA, Mortgage statements, Other]]
+          - [folder_path, Scanned folder on NAS, path]
+          - [scanned, Scanned, select, [Yes, Partly, No]]
+          - [paper_location, Paper originals kept at, text]
+          - [contents, What is in it, longtext]
 
   # -------------------------------------------------------------------------
   - name: Mortgage & Loans
@@ -334,6 +347,38 @@ groups:
           - [due_date, Due date, date, {renewal: true}]
           - [amount, Amount, number]
 
+      - key: tax_preparers
+        label: Who does our taxes
+        fields:
+          - [name, Preparer or firm, text, {required: true}]
+          - [covers, Prepares taxes for, select, [Personal, Business, Both, Property, Other]]
+          - [role, Role, select, [CPA, Enrolled agent, Software (self-filed), Family or friend, Other]]
+          - [contact, Contact person, text]
+          - [phone, Phone, phone]
+          - [email, Email, text]
+          - [engagement_start, Working with since, date]
+          - [fee, Typical fee, number]
+          - [portal, Client portal or where documents are sent, text]
+          - [extension_filed, Usually files an extension, select, *yn]
+      - key: tax_archive
+        label: Prior-year tax folders
+        fields:
+          - [tax_year, Tax year, text, {required: true}]
+          - [return_type, Return, select, [Federal, State, Federal and state, Business, Amended, Other]]
+          - [paper_location, Paper copy kept at, text, {help: "e.g. Filing cabinet drawer 2, binder 2023"}]
+          - [folder_path, Scanned folder on NAS, path, {help: "Path to that year's tax folder"}]
+          - [supporting_docs_path, Supporting documents folder, path]
+          - [refund_amount, Refund (+) or owed (-), number]
+          - [audit_notice, IRS or state notice received, select, *yn]
+      - key: charitable_gifts
+        label: Charitable donations
+        fields:
+          - [recipient, Charity, text, {required: true}]
+          - [tax_year, Tax year, text]
+          - [gift_date, Date, date]
+          - [amount, Amount, number]
+          - [receipt_on_file, Receipt on file, select, *yn]
+
   # -------------------------------------------------------------------------
   - name: Legal & Estate
     modules:
@@ -362,6 +407,56 @@ groups:
           - [where_stored, Where it is stored, text]
           - [access_holder, Who can get access, text]
           - [recovery_method, Recovery method, text]
+
+      - key: identity_documents
+        label: IDs and certificates
+        fields:
+          - [document, Document, text, {required: true, help: "e.g. Passport, Driver license, Green card, Social Security card, Birth certificate"}]
+          - [person, Person, text]
+          - [issuing_authority, Issued by, text]
+          - [number_last4, Number (last 4), last4]
+          - [issue_date, Issued on, date]
+          - [expiry_date, Expires on, date, {renewal: true}]
+          - [original_location, Original kept at, text]
+
+  # -------------------------------------------------------------------------
+  - name: Wills & Trusts
+    modules:
+      - key: wills_trusts
+        label: Wills and trusts
+        fields:
+          - [document, Document, text, {required: true, help: "e.g. Murali and spouse revocable living trust, Last will of ..."}]
+          - [doc_type, Type, select, [Will, Revocable living trust, Irrevocable trust, Pour-over will, Special needs trust, Healthcare directive, Power of attorney, Other]]
+          - [person, Whose document, text]
+          - [date_signed, Date signed, date]
+          - [state, State governed by, text]
+          - [attorney, Drafting attorney or firm, text]
+          - [attorney_phone, Attorney phone, phone]
+          - [executor, Executor or trustee, text]
+          - [successor, Successor executor or trustee, text]
+          - [guardian, Guardian named for children, text]
+          - [original_location, Signed original kept at, text, {help: "e.g. Attorney vault, fireproof safe, safe deposit box"}]
+          - [copies, Copies kept at, text]
+          - [notarized, Notarized and witnessed, select, *yn]
+          - [review_due, Next review due, date, {renewal: true, help: "Review after births, deaths, moves, marriage or divorce, or every 3-5 years"}]
+      - key: trust_funding
+        label: Trust funding (assets in the trust)
+        fields:
+          - [asset, Asset, text, {required: true, help: "e.g. House at 12 Main St, brokerage account, life insurance"}]
+          - [trust, Trust, text]
+          - [asset_type, Type, select, [Real estate, Bank account, Brokerage account, Retirement account, Life insurance, Business interest, Vehicle, Personal property, Other]]
+          - [titled_in_trust, Retitled into the trust, select, [Yes, No, In progress, Not needed]]
+          - [beneficiary_set, Beneficiary designation set, select, *yn]
+          - [approx_value, Approximate value, number]
+          - [retitled_on, Retitled on, date]
+      - key: final_wishes
+        label: Final wishes and instructions
+        fields:
+          - [topic, Topic, text, {required: true, help: "e.g. Funeral wishes, burial or cremation, who to call first, personal messages"}]
+          - [person, Whose wishes, text]
+          - [instructions, Instructions, longtext]
+          - [who_knows, Who knows where this is, text]
+          - [prepaid_arrangements, Prepaid arrangements, text]
 
   # -------------------------------------------------------------------------
   - name: Medical
@@ -480,6 +575,149 @@ groups:
           - [contents, Contents, longtext]
           - [key_holder, Key or code holder, text]
           - [bank_branch, Bank and branch, text]
+
+  # -------------------------------------------------------------------------
+  - name: Business
+    modules:
+      - key: business_entities
+        label: Businesses
+        fields:
+          - [name, Business name, text, {required: true}]
+          - [entity_type, Entity type, select, [LLC, S-corp, C-corp, Sole proprietor, Partnership, Nonprofit, Other]]
+          - [state, State of formation, text]
+          - [formed_on, Formed on, date]
+          - [ein_last4, EIN (last 4), last4]
+          - [registered_agent, Registered agent, text]
+          - [annual_report_due, Annual report due, date, {renewal: true}]
+          - [my_role, My role and ownership, text]
+          - [address, Business address, text]
+          - [website, Website, url]
+      - key: business_people
+        label: Business accountant, lawyer and bank
+        fields:
+          - [name, Name or firm, text, {required: true}]
+          - [business, Business, text]
+          - [role, Role, select, [Accountant or CPA, Bookkeeper, Attorney, Payroll provider, Banker, Insurance agent, Other]]
+          - [does_taxes, Prepares the business taxes, select, *yn]
+          - [phone, Phone, phone]
+          - [email, Email, text]
+      - key: business_filings
+        label: Filings and licenses
+        fields:
+          - [filing, Filing or license, text, {required: true}]
+          - [business, Business, text]
+          - [kind, Kind, select, [Annual report, Business license, Sales tax, Payroll tax, Estimated tax, Federal return, State return, Permit, Other]]
+          - [due_date, Due date, date, {renewal: true}]
+          - [amount, Amount, number]
+          - [frequency, How often, select, *freq]
+          - [filed_by, Filed by, text]
+      - key: business_accounts
+        label: Business accounts and contracts
+        fields:
+          - [name, Account or contract, text, {required: true}]
+          - [business, Business, text]
+          - [kind, Kind, select, [Bank account, Credit card, Loan, Lease, Client contract, Vendor contract, Insurance, Software, Other]]
+          - [counterparty, Bank or counterparty, text]
+          - [account_last4, Account (last 4), last4]
+          - [end_date, Ends or renews, date, {renewal: true}]
+          - [amount, Amount, number]
+      - key: business_documents
+        label: Business documents by year
+        fields:
+          - [title, Description, text, {required: true}]
+          - [business, Business, text]
+          - [year, Year, text]
+          - [category, Category, select, [Formation, Tax returns, Financial statements, Bookkeeping, Contracts, Payroll, Insurance, Licenses, Other]]
+          - [folder_path, Folder on NAS, path]
+          - [paper_location, Paper originals kept at, text]
+
+  # -------------------------------------------------------------------------
+  - name: Pending & Follow-ups
+    modules:
+      - key: loans_given_taken
+        label: Money lent or borrowed (personal)
+        fields:
+          - [person, Person, text, {required: true}]
+          - [direction, Direction, select, [I lent (they owe me), I borrowed (I owe them)]]
+          - [amount, Original amount, number]
+          - [date_given, Date, date]
+          - [repaid_so_far, Repaid so far, number]
+          - [balance, Balance outstanding, number]
+          - [agreed_terms, Agreed repayment terms, longtext]
+          - [due_date, Expected repayment date, date, {renewal: true}]
+          - [written_agreement, Written agreement exists, select, *yn]
+          - [witness, Witness or who else knows, text]
+      - key: pending_items
+        label: Pending items and notes
+        fields:
+          - [item, Item, text, {required: true}]
+          - [category, Category, select, [Money owed to me, Money I owe, Refund or claim, Paperwork, Repair or purchase, Legal, Family, Other]]
+          - [with_whom, With whom, text]
+          - [next_action, Next action, text]
+          - [due_date, Follow up by, date, {renewal: true}]
+          - [priority, Priority, select, [High, Medium, Low]]
+          - [amount, Amount involved, number]
+      - key: refunds_claims
+        label: Refunds, claims and deposits
+        fields:
+          - [item, Item, text, {required: true}]
+          - [from_whom, From whom, text]
+          - [amount, Amount, number]
+          - [submitted_on, Submitted on, date]
+          - [reference, Reference number (last 4), last4]
+          - [expected_by, Expected by, date, {renewal: true}]
+
+  # -------------------------------------------------------------------------
+  - name: Health Savings (HSA / FSA)
+    modules:
+      - key: health_accounts
+        label: HSA, FSA and HRA accounts
+        fields:
+          - [name, Account, text, {required: true}]
+          - [account_type, Type, select, [HSA, Health FSA, Dependent care FSA, Limited purpose FSA, HRA, Other]]
+          - [custodian, Custodian or administrator, text]
+          - [account_last4, Account (last 4), last4]
+          - [plan_year, Plan year, text]
+          - [annual_limit, Annual limit, number]
+          - [contributed, Contributed this year, number]
+          - [balance_approx, Approximate balance, number]
+          - [use_by, Use-by or claim deadline, date, {renewal: true, help: "FSA use-it-or-lose-it or claims run-out date"}]
+          - [receipts_folder, Receipts folder on NAS, path]
+          - [employer_contact, Employer or HR contact, text]
+      - key: health_receipts
+        label: HSA / FSA expenses and receipts
+        fields:
+          - [description, Expense, text, {required: true}]
+          - [account, Account, text]
+          - [service_date, Date of service, date]
+          - [provider, Provider, text]
+          - [patient, Patient, text]
+          - [amount, Amount, number]
+          - [reimbursed, Reimbursed from account, select, [Yes, No, Partly, Save for later]]
+          - [reimbursed_on, Reimbursed on, date]
+          - [tax_year, Tax year, text]
+      - key: health_forms
+        label: HSA / FSA tax forms and statements
+        fields:
+          - [title, Document, text, {required: true}]
+          - [tax_year, Tax year, text]
+          - [doc_type, Type, select, [Form 5498-SA, Form 1099-SA, Form 8889, W-2 box 12 (HSA), Dependent care Form 2441, Statement, Plan summary, Other]]
+          - [account, Account, text]
+
+  # -------------------------------------------------------------------------
+  - name: Work & Benefits
+    modules:
+      - key: employment_benefits
+        label: Employment and benefits
+        fields:
+          - [employer, Employer, text, {required: true}]
+          - [person, Whose job, text]
+          - [hr_contact, HR or benefits contact, text]
+          - [retirement_plan, Retirement plan and match, text]
+          - [life_disability, Group life and disability coverage, text]
+          - [stock_options, "Stock, options or ESPP", text]
+          - [open_enrollment, Open enrollment date, date, {renewal: true}]
+          - [benefits_portal, Benefits portal, url]
 
   # -------------------------------------------------------------------------
   - name: Documents & NAS
