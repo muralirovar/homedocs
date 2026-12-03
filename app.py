@@ -21,14 +21,17 @@ from core.db import Store
 from core.export import build_workbook, import_workbook
 from core.links import link_info
 from core.pdfimport import detect_form, extract_text, suggest
-from core.photos import ACCEPTED, process_image
+from core.hsa import summarize as hsa_summarize
+from core.photos import ACCEPTED_DOCS, process_document
 from core.reminders import renewal_items, review_due
 from core.schema import load_schema
+from core.search import search as search_all
 from core.users import UserStore
 from core.validate import fmt_number, parse_date, validate_record
 
 BASE = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", BASE / "data"))
+DOCS_DIR = Path(os.environ.get("DOCS_DIR", DATA_DIR / "documents"))
 SCHEMA_PATH = Path(os.environ.get("SCHEMA_PATH", BASE / "schema.yaml"))
 ASSETS_DIR = BASE / "assets"
 NAS_ROOT = os.environ.get("NAS_ROOT", "/nas")
@@ -145,7 +148,7 @@ st.markdown("""
 @st.cache_resource
 def get_store():
     schema = load_schema(SCHEMA_PATH)
-    store = Store(DATA_DIR / "home_records.db", schema)
+    store = Store(DATA_DIR / "home_records.db", schema, docs_dir=DOCS_DIR)
     store.init()
     store.daily_backup()
     return schema, store
@@ -319,7 +322,9 @@ def grid_config(module: dict) -> dict:
     """Map each field type to a st.data_editor column so the grid shows dropdowns, dates and numbers."""
     cfg = {"ID": st.column_config.NumberColumn("ID", disabled=True, pinned=True, width="small",
                                                 help="Assigned automatically. Leave blank on new rows."),
-           "Link check": st.column_config.TextColumn("Link check", disabled=True)}
+           "Link check": st.column_config.TextColumn("Link check", disabled=True),
+           "Files": st.column_config.TextColumn("Files", disabled=True, width="small",
+                                                help="Documents and pictures uploaded to this row (Detail form tab)")}
     for f in module["fields"]:
         label, t, h = f["label"], f["type"], (f["help"] or None)
         req = f["required"]
@@ -347,10 +352,15 @@ def grid_tab(module: dict, store) -> None:
     records = store.list(key, query or None)
     st.caption("Edit any cell, add rows at the bottom (＋), or select rows and press Delete. "
                "Nothing is saved until you press Save changes.")
-    frame = grid.to_frame(module, records, extras={"Link check": [link_label(r.get("doc_link")) for r in records]})
+    counts: dict[int, int] = {}
+    for a in store.attachments(key):
+        counts[a["record_id"]] = counts.get(a["record_id"], 0) + 1
+    frame = grid.to_frame(module, records, extras={
+        "Link check": [link_label(r.get("doc_link")) for r in records],
+        "Files": [f"📎 {counts[r['id']]}" if counts.get(r["id"]) else "" for r in records]})
     edited = st.data_editor(frame, key=f"grid_{key}_{version}_{query}", num_rows="dynamic", hide_index=True,
                             column_config=grid_config(module), width="stretch")
-    changes = grid.diff(module, records, edited.drop(columns=["Link check"], errors="ignore"))
+    changes = grid.diff(module, records, edited.drop(columns=["Link check", "Files"], errors="ignore"))
     adds, ups, dels = len(changes["adds"]), len(changes["updates"]), len(changes["deletes"])
     pending = adds + ups + dels
     for e in changes["errors"]:
@@ -371,23 +381,23 @@ def grid_tab(module: dict, store) -> None:
 def photos_section(module: dict, store, rid: int, title: str) -> None:
     """Upload, view, caption and remove pictures for one record (electrical panel, shutoff valve, serial plate...)."""
     key = module["key"]
-    section_label("Photos")
+    section_label("Photos, scans and documents")
     ver = st.session_state.get(f"phv_{key}_{rid}", 0)
-    files = st.file_uploader("Add pictures (camera or gallery)", type=ACCEPTED, accept_multiple_files=True,
-                             key=f"up_{key}_{rid}_{ver}", help="Pictures are shrunk and location data is removed.")
+    files = st.file_uploader("Add pictures, scans or PDFs (camera, gallery or files)", type=ACCEPTED_DOCS, accept_multiple_files=True,
+                             key=f"up_{key}_{rid}_{ver}", help="Pictures are shrunk and location data is removed. PDFs and scans are kept as they are.")
     caption = st.text_input("Caption for the new pictures", key=f"cap_{key}_{rid}_{ver}",
                             placeholder="e.g. Main panel with door open, breaker 12 = kitchen")
-    if files and st.button(f"Save {len(files)} picture(s)", type="primary", key=f"phsave_{key}_{rid}"):
+    if files and st.button(f"Save {len(files)} file(s)", type="primary", key=f"phsave_{key}_{rid}"):
         saved, problems = 0, []
         for f in files:
             try:
-                data, ext = process_image(f.getvalue())
+                data, ext = process_document(f.getvalue())
                 store.add_attachment(key, rid, f.name, data, ext, caption)
                 saved += 1
             except ValueError as exc:
                 problems.append(f"{f.name}: {exc}")
         st.session_state[f"phv_{key}_{rid}"] = ver + 1
-        flash(f"Saved {saved} picture(s)." + (" Skipped: " + "; ".join(problems) if problems else ""))
+        flash(f"Saved {saved} file(s)." + (" Skipped: " + "; ".join(problems) if problems else ""))
         st.rerun()
     for doc in store.attachments(key, rid, kind="pdf"):
         blob = store.attachment_bytes(doc)
@@ -493,6 +503,143 @@ def pdf_import_page(schema, store) -> None:
                         st.session_state["pdfv"] = st.session_state.get("pdfv", 0) + 1
                         flash(f"Saved “{clean[module['title_field']]}” to {pick}.")
                         st.rerun()
+
+
+def hsa_page(schema, store) -> None:
+    page_header("HSA tracker", "Upload receipts and scans, then keep the register current. Totals update as you fill it in.",
+                "Health Savings (HSA / FSA)")
+    show_flash()
+    mod = schema["modules"]["health_receipts"]
+    accounts = [r["name"] for r in store.list("health_accounts") if r.get("name")]
+
+    section_label("Quick upload: one register row per scan")
+    c1, c2 = st.columns(2)
+    account = c1.selectbox("Account", accounts or ["(add an account first)"], key="hsa_account")
+    year = c2.text_input("Tax year", value=str(date.today().year), key="hsa_year")
+    ver = st.session_state.get("hsa_ver", 0)
+    files = st.file_uploader("Receipts, EOBs, statements: scanned PDFs or pictures", type=ACCEPTED_DOCS,
+                             accept_multiple_files=True, key=f"hsa_up_{ver}")
+    st.caption("Each file becomes a row in the register with the scan attached. Fill in the date, provider and amount "
+               "in the register below.")
+    if files and st.button(f"Add {len(files)} file(s) to the register", type="primary", key="hsa_add"):
+        saved, problems = 0, []
+        for f in files:
+            try:
+                data, ext = process_document(f.getvalue())
+            except ValueError as exc:
+                problems.append(f"{f.name}: {exc}")
+                continue
+            raw = {"description": f"Receipt - {Path(f.name).stem}"[:80], "tax_year": year.strip(),
+                   "reimbursed": "Save for later", "status": "Pending",
+                   "account": account if accounts else "",
+                   "notes": "Added by quick upload. Fill in date, provider and amount."}
+            clean, errs = validate_record(mod, raw, apply_defaults=True)
+            if errs:
+                problems.append(f"{f.name}: " + "; ".join(errs))
+                continue
+            rid = store.save("health_receipts", clean)
+            store.add_attachment("health_receipts", rid, f.name, data, ext)
+            saved += 1
+        st.session_state["hsa_ver"] = ver + 1
+        flash(f"Added {saved} row(s) to the register." + (" Skipped: " + "; ".join(problems) if problems else ""))
+        st.rerun()
+
+    receipts = store.list("health_receipts")
+    attached = {a["record_id"] for a in store.attachments("health_receipts")}
+    years = sorted({str(r.get("tax_year") or "") for r in receipts if r.get("tax_year")}, reverse=True)
+    pick = st.selectbox("Show tax year", ["All years"] + years, key="hsa_filter")
+    s = hsa_summarize(receipts, attached, None if pick == "All years" else pick)
+    section_label("Where things stand")
+    m1, m2, m3, m4 = st.columns(4)
+    with m1: metric_card("Expenses", f"${s['total']:,.2f}", f"{s['count']} register rows", "🧾", "teal")
+    with m2: metric_card("Reimbursed", f"${s['reimbursed']:,.2f}", "paid back from the account", "✅", "teal")
+    with m3: metric_card("Not yet reimbursed", f"${s['unreimbursed']:,.2f}", "available to claim", "💰", "gold")
+    with m4: metric_card("Needs attention", str(len(set(s["needs_details"]) | set(s["no_receipt"]))),
+                         f"{len(s['needs_details'])} missing date/amount, {len(s['no_receipt'])} no receipt", "⚠️", "rose")
+    if s["table"]:
+        st.dataframe(pd.DataFrame(s["table"]), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.NumberColumn(format="$%.2f") for c in ("Expenses", "Reimbursed", "Not yet reimbursed")})
+
+    section_label("Register (edit directly)")
+    grid_tab(mod, store)
+
+    section_label("Contributions")
+    acc = store.list("health_accounts")
+    if acc:
+        st.dataframe(pd.DataFrame([{"Account": a.get("name"), "Type": a.get("account_type"), "Plan year": a.get("plan_year"),
+                                    "Annual limit": a.get("annual_limit"), "Contributed": a.get("contributed"),
+                                    "Room left": (a.get("annual_limit") or 0) - (a.get("contributed") or 0) if a.get("annual_limit") else None,
+                                    "Use-by": a.get("use_by")} for a in acc]), hide_index=True, width="stretch")
+    else:
+        st.caption("Add your accounts under HSA, FSA and HRA accounts to see limits and contributions here.")
+
+
+def search_page(schema, store) -> None:
+    page_header("Search", "Finds records (every field) and documents (file name, folder, caption and the text inside PDFs).", "Overview")
+    show_flash()
+    q = st.text_input("Search", key="search_q", placeholder="e.g. passport, Acme policy, dentist 2025, HO-8841").strip()
+    sections = ["Everything"] + [g["name"] for g in schema["groups"]]
+    where = st.selectbox("Where", sections, key="search_where")
+    if store.attachments():
+        store.index_documents()
+    if not q:
+        st.caption("Type a word or several words; all of them must match. Try a name, a policy or account last 4, a year, a provider.")
+        return
+    res = search_all(store, schema, q, None if where == "Everything" else where)
+    st.caption(f"{len(res['records'])} record(s) · {len(res['files'])} document(s)")
+
+    def open_record(key: str, title: str) -> None:
+        st.session_state["nav_choice"] = f"form:{key}"
+        st.session_state[f"search_{key}"] = title
+
+    section_label("Records")
+    if not res["records"]:
+        st.caption("No records match.")
+    for r in res["records"]:
+        c1, c2 = st.columns([6, 1])
+        c1.markdown(f"**{escape(r['title'])}**  \n<span style='color:#6b7280'>{escape(r['group'])} › {escape(r['label'])}"
+                    f"{' · ' + escape(r['status']) if r['status'] else ''}</span>"
+                    + (f"  \n{escape(r['snippet'])}" if r["snippet"] else ""), unsafe_allow_html=True)
+        c2.button("Open", key=f"sr_{r['module']}_{r['id']}", on_click=open_record, args=(r["module"], r["title"]))
+
+    section_label("Documents")
+    if not res["files"]:
+        st.caption("No documents match.")
+    for fl in res["files"]:
+        c1, c2 = st.columns([6, 1])
+        c1.markdown(f"{'📄' if fl['pdf'] else '🖼️'} **{escape(Path(fl['path']).name)}**  \n"
+                    f"<span style='color:#6b7280'>{escape(fl['label'])} › {escape(fl['record_title'])} · {escape(str(Path(fl['path']).parent))}</span>"
+                    + (f"  \n{escape(fl['snippet'])}" if fl["snippet"] else ""), unsafe_allow_html=True)
+        blob = store.attachment_bytes({"stored": fl["path"]})
+        if blob is not None:
+            c2.download_button("Open", blob, file_name=Path(fl["path"]).name, key=f"sf_{fl['id']}")
+
+
+def library_page(schema, store) -> None:
+    page_header("Documents library", "Every uploaded document and picture, filed in folders by section, form and year.", "Overview")
+    show_flash()
+    atts = store.attachments()
+    if not atts:
+        st.info("Nothing uploaded yet. Open any record, go to the Detail form tab and add files, or use the HSA tracker.")
+        return
+    q = st.text_input("Search file or folder name", key="lib_q").strip().lower()
+    labels = sorted({schema["modules"][a["module"]]["label"] for a in atts if a["module"] in schema["modules"]})
+    pick = st.selectbox("Form", ["All forms"] + labels, key="lib_form")
+    rows = []
+    for a in atts:
+        mod = schema["modules"].get(a["module"])
+        if not mod or (pick != "All forms" and mod["label"] != pick) or (q and q not in a["stored"].lower() and q not in a["filename"].lower()):
+            continue
+        rows.append((a, mod))
+    st.caption(f"{len(rows)} file(s). Folder: {DOCS_DIR}")
+    for a, mod in rows[:200]:
+        c1, c2 = st.columns([5, 1])
+        c1.write(f"{'📄' if a['stored'].endswith('.pdf') else '🖼️'} {a['stored']}")
+        data = store.attachment_bytes(a)
+        if data is not None:
+            c2.download_button("Open", data, file_name=Path(a["stored"]).name, key=f"lib_{a['id']}")
+    if len(rows) > 200:
+        st.caption("Showing the first 200; narrow the search to see more.")
 
 
 def gallery_page(schema, store) -> None:
@@ -629,8 +776,12 @@ def backup_page(schema, store) -> None:
     if store.attachments():
         st.download_button("⬇️ Download all pictures and PDFs (.zip)", store.photos_zip(),
                            file_name=f"home-records-photos-{date.today():%Y%m%d}.zip", mime="application/zip")
-    st.caption(f"Automatic daily backups (last 14) are kept in {DATA_DIR / 'backups'}. Pictures live in "
-               f"{DATA_DIR / 'photos'} (copy the whole data folder to back up everything).")
+    st.caption(f"Automatic daily backups (last 14) are kept in {DATA_DIR / 'backups'}. Uploaded documents are filed in "
+               f"{DOCS_DIR} as Section / Form / Year / file, and are not part of the database backup.")
+    if store.attachments() and st.button("Organize documents into folders",
+                                         help="Moves older uploads into the readable folder layout and re-files anything whose record title or year changed."):
+        flash(f"Organized {store.refile_all()} file(s).")
+        st.rerun()
     section_label("Paths")
     st.write(f"Database: `{store.path}`")
     nas_ok = Path(NAS_ROOT).is_dir()
@@ -647,9 +798,12 @@ def backup_page(schema, store) -> None:
 # --------------------------------------------------------------------------- navigation
 def build_nav(schema) -> list[tuple[str, list[tuple[str, str]]]]:
     """[(group name, [(page id, label), ...]), ...] in sidebar order."""
-    groups = [("Overview", [("dashboard", "Dashboard"), ("export", "Export & import"), ("pdfimport", "Import from PDF"), ("gallery", "Photo gallery")])]
+    groups = [("Overview", [("dashboard", "Dashboard"), ("search", "Search"), ("export", "Export & import"), ("pdfimport", "Import from PDF"), ("library", "Documents library"), ("gallery", "Photo gallery")])]
     for g in schema["groups"]:
-        groups.append((g["name"], [(f"form:{m['key']}", m["label"]) for m in g["modules"]]))
+        items = [(f"form:{m['key']}", m["label"]) for m in g["modules"]]
+        if g["name"].startswith("Health Savings"):
+            items.insert(0, ("hsa", "HSA tracker"))
+        groups.append((g["name"], items))
     groups.append(("Setup", [("accounts", "Accounts & access"), ("backup", "Backup & settings")]))
     return groups
 
@@ -663,6 +817,15 @@ def sidebar_nav(groups) -> str:
     def pick_nav(group_name: str) -> None:
         st.session_state["nav_choice"] = st.session_state[f"nav_radio_{group_name}"]
 
+    def go_search() -> None:
+        value = (st.session_state.get("gq") or "").strip()
+        if value:
+            st.session_state["search_q"] = value
+            st.session_state["nav_choice"] = "search"
+            st.session_state["gq"] = ""
+
+    st.sidebar.text_input("Search", key="gq", placeholder="🔍 Search records and documents", on_change=go_search,
+                          label_visibility="collapsed")
     for group_name, items in groups:
         ids = [pid for pid, _ in items]
         labels = dict(items)
@@ -695,8 +858,14 @@ def main() -> None:
         dashboard(schema, store)
     elif page == "export":
         export_import(schema, store)
+    elif page == "hsa":
+        hsa_page(schema, store)
     elif page == "pdfimport":
         pdf_import_page(schema, store)
+    elif page == "search":
+        search_page(schema, store)
+    elif page == "library":
+        library_page(schema, store)
     elif page == "gallery":
         gallery_page(schema, store)
     elif page == "accounts":

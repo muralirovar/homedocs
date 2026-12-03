@@ -6,14 +6,17 @@ import tempfile
 import uuid
 import zipfile
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
+
+from . import storage
 
 
 class Store:
-    def __init__(self, db_path, schema: dict):
+    def __init__(self, db_path, schema: dict, docs_dir=None):
         self.path = Path(db_path)
         self.schema = schema
+        self.docs_dir = Path(docs_dir) if docs_dir else self.path.parent / "documents"
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     # -- plumbing -----------------------------------------------------------
@@ -46,8 +49,10 @@ class Store:
             c.execute(
                 "CREATE TABLE IF NOT EXISTS attachments ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, module TEXT NOT NULL, record_id INTEGER NOT NULL, "
-                "filename TEXT NOT NULL, stored TEXT NOT NULL, caption TEXT, uploaded_at TEXT NOT NULL)"
+                "filename TEXT NOT NULL, stored TEXT NOT NULL, caption TEXT, uploaded_at TEXT NOT NULL, content TEXT)"
             )
+            if "content" not in {r["name"] for r in c.execute("PRAGMA table_info(attachments)")}:
+                c.execute("ALTER TABLE attachments ADD COLUMN content TEXT")
             c.commit()
 
     @staticmethod
@@ -93,6 +98,11 @@ class Store:
                 sets = ", ".join(f'"{n}" = ?' for n in names)
                 c.execute(f'UPDATE "{key}" SET updated_at = ?, {sets} WHERE id = ?', [now, *data, rid])
             c.commit()
+        if self.attachments(key, rid):
+            try:
+                self.refile_record(key, rid)  # title or year changed -> files follow
+            except OSError:
+                pass
         return rid
 
     def delete(self, key: str, rid: int) -> None:
@@ -103,27 +113,62 @@ class Store:
             c.execute(f'DELETE FROM "{key}" WHERE id = ?', (rid,))
             c.commit()
 
-    # -- photos -------------------------------------------------------------
+    # -- documents and pictures ---------------------------------------------
     @property
-    def photo_dir(self) -> Path:
+    def photo_dir(self) -> Path:  # where uploads were kept before the readable folder layout
         return self.path.parent / "photos"
 
+    def _locate(self, stored: str) -> Path | None:
+        for root in (self.docs_dir, self.photo_dir):
+            target = storage.inside(root, stored)
+            if target is not None and target.is_file():
+                return target
+        return None
+
     def add_attachment(self, key: str, rid: int, filename: str, data: bytes, ext: str, caption: str = "") -> int:
-        """Store already-validated picture bytes (see core.photos.process_image)."""
-        self._module(key)
+        """Store already-validated bytes (see core.photos) in the readable folder layout."""
+        mod = self._module(key)
         if ext not in ("jpg", "png", "pdf"):
             raise ValueError("unsupported attachment type")
-        stored = f"{key}/{rid}/{uuid.uuid4().hex}.{ext}"
-        target = self.photo_dir / stored
+        rec = self.get(key, rid) or {}
+        stem = Path(filename or "document").stem or "document"
+        rel = storage.unique(self.docs_dir, storage.relative_path(mod, rec, f"{stem}.{ext}"))
+        target = storage.inside(self.docs_dir, rel)
+        if target is None:
+            raise ValueError("bad file name")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        name = Path(filename or "photo").name[:120] or "photo"
+        name = Path(filename or "document").name[:120] or "document"
         with closing(self._conn()) as c:
             cur = c.execute(
-                "INSERT INTO attachments (module, record_id, filename, stored, caption, uploaded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)", (key, rid, name, stored, (caption or "").strip()[:300], self._now()))
+                "INSERT INTO attachments (module, record_id, filename, stored, caption, uploaded_at, content) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (key, rid, name, rel, (caption or "").strip()[:300], self._now(), self._read_text(data, ext)))
             c.commit()
             return cur.lastrowid
+
+    @staticmethod
+    def _read_text(data: bytes, ext: str) -> str:
+        """Text inside a PDF so documents can be searched by content ('' for scans and pictures)."""
+        if ext != "pdf":
+            return ""
+        try:
+            from .pdfimport import extract_text
+            return extract_text(data)[:200_000]
+        except Exception:
+            return ""
+
+    def index_documents(self, limit: int = 30) -> int:
+        """Read the text of PDFs uploaded before search existed. Returns how many were indexed."""
+        with closing(self._conn()) as c:
+            todo = [dict(r) for r in c.execute("SELECT * FROM attachments WHERE content IS NULL LIMIT ?", (limit,))]
+        for att in todo:
+            target = self._locate(att["stored"])
+            text = self._read_text(target.read_bytes(), "pdf") if target and att["stored"].endswith(".pdf") else ""
+            with closing(self._conn()) as c:
+                c.execute("UPDATE attachments SET content = ? WHERE id = ?", (text, att["id"]))
+                c.commit()
+        return len(todo)
 
     def attachments(self, key: str | None = None, rid: int | None = None, kind: str | None = None) -> list[dict]:
         """kind='pdf' for imported PDFs, kind='image' for pictures, None for both."""
@@ -148,10 +193,52 @@ class Store:
             return [dict(r) for r in c.execute(sql + " ORDER BY id", args)]
 
     def attachment_bytes(self, att: dict) -> bytes | None:
-        target = (self.photo_dir / att["stored"]).resolve()
-        if self.photo_dir.resolve() not in target.parents:
-            return None  # never read outside the photo folder
-        return target.read_bytes() if target.is_file() else None
+        target = self._locate(att["stored"])  # never reads outside the document folders
+        return target.read_bytes() if target else None
+
+    def _prune(self, folder: Path) -> None:
+        """Remove now-empty folders up to (not including) the document root."""
+        root = self.docs_dir.resolve()
+        folder = folder.resolve()
+        while folder != root and root in folder.parents:
+            try:
+                folder.rmdir()
+            except OSError:
+                break
+            folder = folder.parent
+
+    def refile_record(self, key: str, rid: int) -> int:
+        """Move this record's files to where the folder rules say they belong now (new title, year, or old layout)."""
+        mod = self._module(key)
+        rec = self.get(key, rid)
+        if not rec:
+            return 0
+        moved = 0
+        for att in self.attachments(key, rid):
+            src = self._locate(att["stored"])
+            if src is None:
+                continue
+            uploaded = date.fromisoformat(att["uploaded_at"][:10]) if att.get("uploaded_at") else None
+            fname = f"{Path(att['filename']).stem}{src.suffix}"
+            rel = storage.relative_path(mod, rec, fname, uploaded)
+            rel = storage.unique(self.docs_dir, rel, keep=src)
+            dest = storage.inside(self.docs_dir, rel)
+            if dest is None or dest.resolve() == src.resolve():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src.replace(dest)
+            with closing(self._conn()) as c:
+                c.execute("UPDATE attachments SET stored = ? WHERE id = ?", (rel, att["id"]))
+                c.commit()
+            if self.docs_dir.resolve() in src.resolve().parents:
+                self._prune(src.parent)
+            moved += 1
+        return moved
+
+    def refile_all(self) -> int:
+        """Organize every stored document (also migrates files uploaded before the folder layout existed)."""
+        seen = {(a["module"], a["record_id"]) for a in self.attachments()}
+        return sum(self.refile_record(k, r) for k, r in sorted(seen) if k in self.schema["modules"])
 
     def set_caption(self, att_id: int, caption: str) -> None:
         with closing(self._conn()) as c:
@@ -165,9 +252,10 @@ class Store:
                 return
             c.execute("DELETE FROM attachments WHERE id = ?", (att_id,))
             c.commit()
-        target = (self.photo_dir / row["stored"]).resolve()
-        if self.photo_dir.resolve() in target.parents:
+        target = self._locate(row["stored"])
+        if target:
             target.unlink(missing_ok=True)
+            self._prune(target.parent)
 
     def photos_zip(self) -> bytes:
         buf = tempfile.SpooledTemporaryFile(max_size=50 * 1024 * 1024)

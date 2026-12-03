@@ -112,9 +112,16 @@ python -m unittest discover -s tests -v     # data layer: forms, validation, dat
 
 Every form opens on an editable grid: click a cell to change it, use the + row at the bottom to add, or select rows and press Delete. Press **Save changes** to apply (invalid rows are listed and block the save; deletes need a confirmation tick). The **Detail form** tab is still there for long notes. Search filters the grid; hidden rows are never deleted.
 
-## Pictures
+## Documents, scans and pictures
 
-Open any record, go to the **Detail form** tab and use **Photos** to add pictures (electrical panel, shutoff valves, serial plates, damage). Pictures are shrunk, location data is removed, and they are stored in `data/photos/`. The **Photo gallery** page shows everything, and Backup has a zip download.
+Open any record, go to the **Detail form** tab and use **Photos, scans and documents** to upload PDFs, scans and pictures. They are saved in readable folders, with a year folder for anything yearly (taxes, HSA, property tax, policies, bills, home documents by year):
+
+```
+documents/Insurance/Insurance policies/2026/2026-12-03 Acme Home - declarations.pdf
+documents/Legal & Estate/IDs and certificates/Passport/2026-12-03 scan.jpg
+```
+
+They live in `data/documents` by default (set `DOCS_DIR` to use another folder). The **Documents library** page lists everything, and **Backup & settings > Organize documents into folders** re-files older uploads. Pictures are shrunk and location data is removed.
 
 ## Importing PDFs
 

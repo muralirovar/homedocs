@@ -42,7 +42,7 @@ def extract_text(data: bytes) -> str:
 
 # --------------------------------------------------------------------------- detection
 KEYWORDS = {
-    "insurance_policies": ["policy number", "declarations", "premium", "insured", "coverage", "deductible", "policy period"],
+    "insurance_policies": ["policy number", "policy no", "declarations", "premium", "insured", "coverage", "deductible", "policy period", "naic", "id card", "proof of insurance", "effective date", "expiration date"],
     "mortgages": ["mortgage", "escrow", "principal", "loan number", "interest rate", "servicer", "note rate"],
     "bank_accounts": ["statement period", "beginning balance", "ending balance", "checking", "savings", "deposits", "withdrawals"],
     "credit_cards": ["credit card", "minimum payment", "payment due date", "credit limit", "new balance", "previous balance"],
@@ -97,7 +97,7 @@ def _to_iso(raw: str) -> str | None:
 def _after(text: str, labels: list[str], span: int = 90) -> str | None:
     """Text following the first matching label (same line, then the next line)."""
     for label in labels:
-        m = re.search(r"\b" + re.escape(label) + r"\b\s*[:#\-]?[ \t]*", text, re.I)
+        m = re.search(r"\b" + re.escape(label) + r"\b\.?\s*[:#\-]?[ \t]*", text, re.I)
         if m:
             tail = text[m.end(): m.end() + span]
             first = tail.split("\n")[0].strip()
@@ -174,7 +174,7 @@ H = {  # form -> field -> labels to look for (first match wins)
         "coverage_amount": ["dwelling coverage", "coverage a", "liability limit", "bodily injury", "total coverage", "coverage amount", "limit of liability"],
         "deductible": ["deductible", "all other perils deductible"],
         "premium": ["total premium", "annual premium", "premium amount", "policy premium", "premium", "total due"],
-        "renewal_date": ["renewal date", "renews on", "expiration date", "expires", "policy expires", "policy period to", "effective through"],
+        "renewal_date": ["renewal date", "renews on", "expiration date", "expiration", "expires", "exp date", "exp", "policy expires", "policy period to", "effective through"],
         "agent": ["your agent", "agent name", "agent", "producer"],
         "agent_phone": ["agent phone", "agent telephone", "agent"],
         "claims_phone": ["claims phone", "report a claim", "claims"],
@@ -248,7 +248,7 @@ H = {  # form -> field -> labels to look for (first match wins)
 GENERIC_TITLES = {"statement", "page", "account", "summary", "customer", "billing"}
 
 SELECT_KEYWORDS = {  # form -> field -> option -> words that suggest it
-    "insurance_policies": {"type": {"Auto": ["auto policy", "automobile", "vehicle", "personal auto"],
+    "insurance_policies": {"type": {"Auto": ["auto policy", "automobile", "vehicle", "personal auto", "id card", "naic", "vin"],
                                     "Home": ["homeowner", "dwelling", "ho-3", "home policy"],
                                     "Umbrella": ["umbrella"], "Renters": ["renters", "renter's"],
                                     "Life": ["life insurance", "term life", "death benefit"],

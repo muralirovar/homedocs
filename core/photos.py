@@ -43,3 +43,28 @@ def process_image(data: bytes) -> tuple[bytes, str]:
         return out.getvalue(), "png"
     img.convert("RGB").save(out, "JPEG", quality=88, optimize=True)
     return out.getvalue(), "jpg"
+
+
+ACCEPTED_DOCS = ACCEPTED + ["pdf"]
+
+
+def process_document(data: bytes) -> tuple[bytes, str]:
+    """Pictures are cleaned like process_image; PDFs (including scans) are kept as they are after a sanity check."""
+    if data.lstrip()[:5] == b"%PDF-":
+        from .pdfimport import MAX_PDF_BYTES
+        if len(data) > MAX_PDF_BYTES:
+            raise ValueError(f"PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB.")
+        try:
+            import io as _io
+            from pypdf import PdfReader
+            reader = PdfReader(_io.BytesIO(data))
+            if reader.is_encrypted and not reader.decrypt(""):
+                raise ValueError("This PDF is password protected. Remove the password and try again.")
+            if len(reader.pages) < 1:
+                raise ValueError("This PDF has no pages.")
+        except ValueError:
+            raise
+        except Exception:
+            raise ValueError("This PDF looks damaged.") from None
+        return data, "pdf"
+    return process_image(data)
